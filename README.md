@@ -19,9 +19,8 @@ and plants them on the door by hand. Step back, detonate, and the door swings op
   **DETONATE CHARGES** prompt that shows next to the charges while you can see them. Pressed
   close by, the prompt gives you a 2 second fuse to get back.
 - Two blasts at the door unlock it and swing it open.
-- The bag stays on your back while the vault is in sight, so the money you grab goes straight
-  into it. It is put away about 20 seconds after you leave. If you already carry a bag, the mod
-  leaves it alone and does not add its own.
+- The bag stays on your back for good, as your stash bag, so the money you grab goes straight
+  into it. If you already carry a bag, the mod leaves it alone and does not add its own.
 
 Sticky bombs you plant by hand or throw at the door still count: any two blasts within 5 m of
 the door open it.
