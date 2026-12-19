@@ -1,35 +1,42 @@
 # Vault Sticky Bombs
 
-A single-player mod for GTA VI (game build 1.0.2.1) that lets you blow a bank vault door open
-with sticky bombs, using the game's own prompt and the game's own plant move.
+A single-player mod for GTA VI (game build 1.0.2.1) that lets you blow a bank vault door open.
+One press at the door and your character walks in, takes two shaped charges out of a duffel bag
+and plants them on the door by hand. Step back, detonate, and the door swings open.
+
+| Planting | Charge on the door | Detonation |
+|---|---|---|
+| ![She takes a charge from the bag at the vault door](docs/plant.jpg) | ![A shaped charge planted on the vault door](docs/charge.jpg) | ![The charges going off](docs/blast.jpg) |
 
 ## What it does
 
-- Walk up to a locked vault door with sticky bombs in your inventory. The game's own
-  interaction prompt shows **PLANT STICKY BOMB**.
-- Press it and your character plants a bomb on the door by hand (the same L2 + circle move you
-  would do yourself next to a wall).
-- Press it again for the second bomb. The game will not plant twice in one spot, so the second
-  one goes on in the other stance: if you stood for the first, you crouch for the second, and
-  the other way round. Afterwards you are put back in the stance you started in, and the weapon
-  you were holding comes back to your hand.
-- Once two bombs are on or near the door, the prompt goes away.
-- Detonate with the game's normal detonate button. Two blasts at the door unlock it and swing
-  it open.
+- Walk towards a locked vault door with sticky bombs in your inventory (two for a full plant). From about
+  4 m away the game's own interaction prompt shows **PLANT EXPLOSIVE**.
+- Press it once. Your character walks up to the door, a duffel bag goes on her back, and she
+  plants two shaped charges, one high and one low, with the charge-planting move from the cargo
+  ship job. Each charge costs one sticky bomb; with only one left she plants one.
+- A help box tells you how to set them off: the normal detonate button from anywhere, or the
+  **DETONATE CHARGES** prompt that shows next to the charges while you can see them. Pressed
+  close by, the prompt gives you a 2 second fuse to get back.
+- Two blasts at the door unlock it and swing it open.
+- The bag stays on your back while the vault is in sight, so the money you grab goes straight
+  into it. It is put away about 20 seconds after you leave. If you already carry a bag, the mod
+  leaves it alone and does not add its own.
 
-Bombs are counted from the real bombs in the world, not from prompt presses. You can plant by
-hand, throw them at the door or the frame, walk off mid-way and come back: whatever lies within
-5 m of the door counts.
+Sticky bombs you plant by hand or throw at the door still count: any two blasts within 5 m of
+the door open it.
 
 ## Requirements
 
 - Game build **1.0.2.1**, single-player.
-- [VISE](https://github.com/letilav0/VISE) script extender (made with version 0.6.2), with its
-  `scripts/lib/prompt_helpers.luau` library in place (it ships with VISE).
+- [VISE](https://github.com/letilav0/VISE) script extender, version 0.6.2, with its
+  `scripts/lib/prompt_helpers.luau` and `scripts/lib/game_ui.luau` libraries in place (they ship
+  with VISE).
 
 ## Install
 
-1. Copy `vault_sticky.luau` into VISE's `scripts` folder.
+1. Copy `vault_sticky.luau` and the `vault_sticky` folder (three short sounds) into VISE's
+   `scripts` folder, side by side.
 2. Start the game. The script loads once you are past the menu.
 
 Messages go to `vise.log` with the tag `[vault-sticky]`.
@@ -40,28 +47,30 @@ At the top of `vault_sticky.luau`:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `blasts_needed` | 2 | bombs it takes to open the door |
-| `blast_radius` | 5.0 | metres from the door within which a bomb or blast counts |
+| `CFG.blasts_needed` | 2 | blasts it takes to open the door |
+| `CFG.blast_radius` | 5.0 | metres from the door within which a bomb or blast counts |
 | `PLANT.enabled` | true | set to false to drop the prompt and only keep "blasts open the door" |
-| `PLANT.close` | 1.0 | how close to the door's face the prompt is offered |
+| `PLANT.close` | 4.0 | metres from the door's face at which the prompt is offered |
+| `PLANT.glory` | true | set to false for the older plant, which puts real sticky bombs on the door |
 
 ## Known limits
 
-- The game only hand-plants when you stand right at a flat part of the door. If a plant does not
-  happen within a few seconds the mod changes stance and tries once more; if that fails too, step
-  a little to the side and press again.
+- The charges go on in front of where your character stands. On some doors that puts one close
+  to the handle or the dials.
+- If the charge-planting move cannot load, the mod falls back to planting real sticky bombs.
 - The vault alarm still goes off.
-- Made and checked with a PlayStation-style pad. The plant uses the game's own controls, so other
-  pads and the keyboard should behave the same, but that has not been checked.
+- Made and checked with a PlayStation-style pad. Keyboard and other pads have not been checked.
 - Other game builds are not supported.
 
 ## Credits
 
 - Made by Theos Hachi.
-- [VISE](https://github.com/letilav0/VISE) (MIT) for the script extender and the prompt helper.
+- [VISE](https://github.com/letilav0/VISE) (MIT) for the script extender and its prompt and
+  game UI helpers.
 - The two vault door model hashes are facts published by the OpenVault project. No code of
   theirs is used.
 - Native call forms were read from scripts decompiled with OpenRage.
+- The three sounds in `vault_sticky` were made for this mod.
 
 This mod contains no game files and no code from the game. It is not affiliated with or endorsed
 by Rockstar Games or Take-Two Interactive.
