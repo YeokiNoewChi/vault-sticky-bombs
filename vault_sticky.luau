@@ -303,10 +303,10 @@ local function f32bits(v)
     return buffer.readu32(b, 0)
 end
 local function cell(lo, hi) return string.format("0x%08X%08X", hi, lo) end
-local function walk_to(me, x, y, z, heading)
+local function walk_to(me, x, y, z, heading, radius)
     return pcall(vise.native.call, "TASK::TASK_GO_STRAIGHT_TO_COORD", "h,u64,u64,u64,u64,u64,u64,u64,u64,u64,u64->", me,
         cell(f32bits(x), f32bits(y)), cell(f32bits(z), 0),
-        cell(f32bits(1.0), 7000), cell(0, f32bits(0.05)),
+        cell(f32bits(1.0), 7000), cell(0, f32bits(radius or 0.05)),
         cell(f32bits(heading), 0), 0, 0, 0, 0, 0)
 end
 local function turn_left(a, b) return math.abs((a - b + math.pi) % (2 * math.pi) - math.pi) end
@@ -431,8 +431,10 @@ local G_CHARGE, G_BAG = "prop_am_cs_shapecharge_01a", "prop_am_con_bag_player_du
 local G_CARRIER = "prop_am_cs_detonator_01a"   -- never seen: it only carries the detonate prompt (see g_carry)
 local INPUT_DETONATE = 0x73846677
 local UNARMED = 0x5595784F
+local SLOW_K = 0.07         -- rehearsal: the time scale of the slow look
 local SLOWLOOK = false
 local REH_AHEAD = 2.6      -- rehearsal: how far ahead the pretend door is
+local REH_GUN = 0x362C337E -- rehearsal: this is put in her hand first (what she held in play), nil = nothing
 local REH_CROUCH = false   -- rehearsal: start from a crouch
 local REH_CAM = nil        -- rehearsal: the camera is turned this far round her (radians), nil = left alone
 local INPUT_LOOK_LR = jo("INPUT_LOOK_LR")
@@ -870,14 +872,14 @@ local function plant_tick(dt, me)
         G.slowlook = S
         if slow ~= S.on then
             S.on, S.n, S.sum, S.k = slow, 0, 0, 1
-            pcall(vise.native.call, "MISC::SET_TIME_SCALE", "f32->", if slow then 0.2 else 1.0)
-            say("SLOW LOOK: time scale " .. (if slow then "0.2" else "1.0"))
+            pcall(vise.native.call, "MISC::SET_TIME_SCALE", "f32->", if slow then SLOW_K else 1.0)
+            say("SLOW LOOK: time scale " .. (if slow then tostring(SLOW_K) else "1.0"))
         end
         if slow then
             S.n += 1
             S.sum += dt
             if S.n == 6 then
-                S.k = if S.sum / 6 < S.ref * 0.5 then 1 else 0.2       -- is dt already the slowed time?
+                S.k = if S.sum / 6 < S.ref * 0.5 then 1 else SLOW_K       -- is dt already the slowed time?
                 say(string.format("SLOW LOOK: tick %.3f s now, %.3f s before; stage clock factor %.1f", S.sum / 6, S.ref, S.k))
             end
             plant.t += dt * S.k
@@ -1025,6 +1027,10 @@ local function plant_tick(dt, me)
             end
         end
         if REH_CROUCH and G.rt > 23 and G.rt < 23.2 then feed(INPUT_DUCK) end
+        if REH_GUN and G.rt > 21 and not G.r_gun then      -- the gun she holds in play is in her hand first
+            G.r_gun = true
+            call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", me, REH_GUN, true, 0, false, false, 4)
+        end
         if G.rt > 25.5 and not G.r_crouch then
             G.r_crouch = true
             say("REHEARSAL: before the plant she is " .. stance_name(me))
@@ -1038,6 +1044,13 @@ local function plant_tick(dt, me)
             plant.spot = { x = px + fx * REH_AHEAD, y = py + fy * REH_AHEAD, z = pz, nx = -fx, ny = -fy }
             plant.heading, plant.from = h, { px, py, pz }
             plant.held, plant.orig, plant.want = nil, false, false
+            if REH_GUN then
+                local wb = buffer.create(16)
+                call("WEAPON::GET_CURRENT_PED_WEAPON", "h,buf,i32,b->b", me, wb, 0, false)
+                local held = buffer.readu32(wb, 0)
+                say(string.format("REHEARSAL: in her hand 0x%08X (asked for 0x%08X)", held, REH_GUN))
+                if held ~= 0 and held ~= STICKY_WEAPON and held ~= UNARMED then plant.held = held end
+            end
             plant.start_on, plant.made, plant.todo = 0, 0, 2
             plant.g = true
             pcall(vise.native.call, "STREAMING::REQUEST_ANIM_DICT", "u32->", GSET)
@@ -1289,10 +1302,14 @@ local function plant_tick(dt, me)
                         mx, my, mh = g_mark(sp, s1)
                     end
                 end
+                -- v29: what she holds is put away now, during the walk (it was put away as the walk ended,
+                -- on top of the reach for the bag: a hitch before the first charge)
+                if plant.g then call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", me, UNARMED, true, 0, false, false, 4) end
                 local far = math.sqrt((px - mx) ^ 2 + (py - my) ^ 2)
                 if far > 0.25 or turn_left(mh, h) > 0.6 then
                     w = { x = mx, y = my, h = mh, done = false }
-                    local ok, err = walk_to(me, mx, my, pz, mh)
+                    local ok, err = walk_to(me, mx, my, pz, mh, 0.02)
+                    w.fine = true
                     say(string.format("plant: walking to her mark: %.2f m, turning %.2f (asked: %s)", far, turn_left(mh, h), tostring(ok or err)))
                     if not ok then w.done = true end
                 else
@@ -1329,7 +1346,17 @@ local function plant_tick(dt, me)
                 end
                 w.left, w.check = left, plant.t + 1.2
             end
-            if (left < (if plant.g then 0.06 else 0.12) and turn_left(w.h, h) < 0.25) or plant.t >= PLANT.walk_s then
+            -- v30: on the way to her mark she is left to finish the walk and come to rest by herself
+            -- (she was taken over 6 cm out and slid onto it: a hitch before the first charge)
+            local arrived = left < (if plant.g then 0.06 else 0.12) and turn_left(w.h, h) < 0.25
+            if w.fine then
+                if not w.sx or math.sqrt((px - w.sx) ^ 2 + (py - w.sy) ^ 2) > 0.004 or turn_left(h, w.sh) > 0.008 then
+                    w.sx, w.sy, w.sh, w.st = px, py, h, plant.t
+                end
+                local still = plant.t - w.st >= 0.25
+                arrived = (left < 0.025 and turn_left(w.h, h) < 0.04) or (still and left < 0.12 and turn_left(w.h, h) < 0.3)
+            end
+            if arrived or plant.t >= PLANT.walk_s then
                 w.done = true
                 say(string.format("plant: at the standing place after %.1f s: %.2f m off it, %.2f off the door's way", plant.t, left, turn_left(w.h, h)))
             end
@@ -1575,6 +1602,27 @@ local function plant_tick(dt, me)
             end
         end
         if not px then g_back("the character's place was not read") return end
+        if plant.g_turn then
+            local tn = plant.g_turn
+            if plant.stage ~= "g_enter" then
+                plant.g_turn = nil
+            else
+                local k = math.clamp((now - tn.t0) / 0.5, 0, 1)
+                local e = k * k * (3 - 2 * k)
+                local dh = ((tn.h1 - tn.h0 + math.pi) % (2 * math.pi)) - math.pi
+                local hn = tn.h0 + dh * e
+                call("ENTITY::SET_ENTITY_HEADING", "h,f32->", me, hn)
+                plant.heading = hn
+                if k >= 1 then
+                    plant.heading = tn.h1
+                    plant.g_origin = { tn.x, tn.y, plant.g_origin[3], math.deg(tn.h1) }
+                    local okq, ph = pcall(vise.native.call, "ENTITY::GET_ENTITY_ANIM_CURRENT_TIME", "h,u32,u32->f32", me, GSET, jo("enter_lucia"))
+                    say(string.format("plant: turned %.3f to the low charge's facing over 0.5 s; she is %.3f m from its mark; enter clip progress now %s", dh,
+                        math.sqrt((px - tn.x) ^ 2 + (py - tn.y) ^ 2), if okq and type(ph) == "number" then string.format("%.3f", ph) else "not read"))
+                    plant.g_turn = nil
+                end
+            end
+        end
         do      -- v25: any jump of hers from one frame to the next is logged
             local lp = plant.lp
             if lp and plant.stage ~= "g_prep" then
@@ -1655,8 +1703,10 @@ local function plant_tick(dt, me)
                         local turn = turn_left(h2, h_now)
                         if slip <= 0.45 then
                             -- v22: eased onto it over a moment (it was set at once: a jump of up to 0.2 m)
+                            -- v30: no slide (setting her place frame after frame broke up her standing still);
+                            -- the first clip starts from the mark, and she has come to rest next to it
                             sl.x0, sl.y0, sl.h0, sl.x1, sl.y1, sl.h1 = px, py, h_now, ox, oy, h2
-                            if slip > 0.015 or turn > 0.02 then sl.dur = math.clamp(0.10 + slip / 0.5 + turn / 2.5, 0.12, 0.7) end
+                            if (slip > 0.07 or turn > 0.12) then sl.dur = math.clamp(0.10 + slip / 0.5 + turn / 2.5, 0.12, 0.7) end
                             plant.heading = h2
                             plant.g_origin = { ox, oy, pz, math.deg(h2) }
                             say(string.format("plant: onto her mark, %.2f m and %.2f round from where the walk ended, over %.2f s; %.2f m from the door", slip, turn, sl.dur, stand_m))
@@ -1739,7 +1789,7 @@ local function plant_tick(dt, me)
                 -- v26: the enter clip ends with the charge held high; down to the low spot it is brought
                 -- over 0.75 s (it was 0.2 s: straight down, stiff)
                 plant.g_low = spot ~= G_SPOTS[1]
-                g_do("aim_" .. spot .. "_idle_lucia", 3, if plant.g_low then 0.55 else 0.2)
+                g_do("aim_" .. spot .. "_idle_lucia", 3, if plant.g_low then 0.55 else 0.32)     -- v31: top one brought to the door less abruptly
                 plant.stage, plant.t = "g_aim", 0
             end
         elseif plant.stage == "g_aim" then
@@ -1766,7 +1816,7 @@ local function plant_tick(dt, me)
                 return
             end
             g_hold(me, charge, hd)
-            if plant.t >= (if plant.g_low then 1.3 else 0.9) then
+            if plant.t >= (if plant.g_low then 0.9 else 0.8) then
                 g_do("plant_" .. spot .. "_idle_lucia", 3, if plant.g_low then 0.45 else 0.3)     -- v27: top a little slower; low one arrives quickly (aim) and slows into the press
                 plant.g_fixed = false
                 plant.stage, plant.t = "g_plant", 0
@@ -1781,7 +1831,7 @@ local function plant_tick(dt, me)
                 g_snd("arm", plant.g_arm[1], plant.g_arm[2], plant.g_arm[3])
                 plant.g_arm = nil
             end
-            local hold = if plant.made + 1 < plant.todo and G.charges[1] ~= nil then 1.15 else 0.8     -- v25: unhurried before the next charge
+            local hold = if plant.made + 1 < plant.todo and G.charges[1] ~= nil then 0.95 else 0.8     -- v25: unhurried before the next charge
             if plant.t >= hold then
                 g_do("exit_" .. spot .. "_lucia", 0, 0.2, 0.35)
                 plant.stage, plant.t = "g_exit", 0
@@ -1824,6 +1874,14 @@ local function plant_tick(dt, me)
                         if plant.g_origin then math.sqrt((px - plant.g_origin[1]) ^ 2 + (py - plant.g_origin[2]) ^ 2) else -1))
                     plant.g_playing = true
                     plant.stage, plant.t = "g_enter", PLANT.g_again * 2.0
+                    -- v28: the low charge's clip holds it turned 3.5 degrees more than the top one's, so she
+                    -- faces that much the other way for it (at the real door it otherwise went 5 cm into a
+                    -- raised part and was pushed back out). She is turned to it over the blend, not at once.
+                    if plant.sq and plant.spot and plant.g_origin then
+                        local ox, oy, h2 = g_mark(plant.spot, G_SPOTS[math.min(plant.made + 1, #G_SPOTS)])
+                        local h_now = call("ENTITY::GET_ENTITY_HEADING", "h->f32", me) or hd
+                        plant.g_turn = { h0 = h_now, h1 = h2, t0 = now, x = ox, y = oy }
+                    end
                     plant.g_show_from = PLANT.g_again * 2.0 + 0.47      -- not while her arm is still swinging back to the bag
                 else
                     for _, h in ipairs(G.charges) do g_delete(h) end
@@ -2014,4 +2072,4 @@ vise.on_tick(function(dt)
 end)
 
 if type(vise.on_unload) == "function" then vise.on_unload(function() g_unload() end) end
-say("ready (v27" .. (if REHEARSE then ", REHEARSAL ON" else "") .. "): one press walks in and plants the charges the cargo ship job's way (clip set number ok: " .. tostring(GSET_OK) .. "); " .. CFG.blasts_needed .. " blast(s) open a vault door")
+say("ready (v32" .. (if REHEARSE then ", REHEARSAL ON" else "") .. "): one press walks in and plants the charges the cargo ship job's way (clip set number ok: " .. tostring(GSET_OK) .. "); " .. CFG.blasts_needed .. " blast(s) open a vault door")
