@@ -437,6 +437,7 @@ local REH_AHEAD = 2.6      -- rehearsal: how far ahead the pretend door is
 local REH_GUN = 0x362C337E -- rehearsal: this is put in her hand first (what she held in play), nil = nothing
 local REH_SKEW = nil       -- rehearsal: the pretend door is turned this far (radians), nil = straight ahead
 local REH_CROUCH = false   -- rehearsal: start from a crouch
+local REH_DEEP = nil       -- rehearsal: the pretend door is this much nearer at the low charge (metres), nil = flat
 local REH_CAM = nil        -- rehearsal: the camera is turned this far round her (radians), nil = left alone
 local INPUT_LOOK_LR = jo("INPUT_LOOK_LR")
 local SURVEY = false
@@ -604,9 +605,33 @@ local function g_hold(me, charge, heading)
     if type(x) == "number" then
         G.last = { x, y, z }
         local sp = plant.spot
-        if sp then      -- how far its flat side went past the door's face while held (for the log)
-            local gap = (x - sp.x) * sp.nx + (y - sp.y) * sp.ny
-            if gap < 0.115 and gap > -0.6 then G.held_back = math.max(G.held_back or 0, 0.115 - gap) end
+        if sp and (plant.stage == "g_aim" or plant.stage == "g_plant") then
+            -- v36: never into the door while pinned either. Where the door's surface at the charge
+            -- lies nearer than the clip presses to (a raised part: the low charge went 4.4 cm in and
+            -- was pushed back out as she let go), the charge stops at the surface in her hand: it
+            -- is pinned that much further out along the door's normal, her hand presses on.
+            local plane = (x - sp.x) * sp.nx + (y - sp.y) * sp.ny
+            local gap = nil
+            if plane < 0.30 and plane > -0.3 then
+                gap = g_gap(me, x, y, z, sp.nx, sp.ny)
+                if REHEARSE and REH_DEEP and plant.g_low then gap = plane - REH_DEEP end
+            end
+            if gap and gap > -0.2 and gap < 0.5 then
+                local out = pin.out or 0
+                local need = math.clamp(out + (0.115 - gap) * 0.8, 0, 0.12)
+                if need < 0.0008 then need = 0 end
+                if math.abs(need - out) > 0.0005 then
+                    local okl, lx, ly, lz = pcall(vise.native.call, "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", charge, x + sp.nx, y + sp.ny, z)
+                    if okl and type(lx) == "number" and type(lz) == "number" and math.abs(lx * lx + ly * ly + lz * lz - 1) < 0.05 then
+                        local oka = pcall(vise.native.call, "ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", charge, me, ph, lx * need, ly * need, lz * need, 0, 0, 0, false, false, false, false, 2)
+                        if oka then pin.out = need end
+                    elseif not pin.said then
+                        pin.said = true
+                        say("plant: the door's way in the hand's own measure was not read (" .. tostring(okl) .. " " .. tostring(lx) .. "); the charge is seated as she lets go")
+                    end
+                end
+                G.held_back = math.max(G.held_back or 0, pin.out or 0)
+            end
         end
     end
 end
@@ -2134,4 +2159,4 @@ vise.on_tick(function(dt)
 end)
 
 if type(vise.on_unload) == "function" then vise.on_unload(function() g_unload() end) end
-say("ready (v35" .. (if REHEARSE then ", REHEARSAL ON" else "") .. "): one press walks in and plants the charges the cargo ship job's way (clip set number ok: " .. tostring(GSET_OK) .. "); " .. CFG.blasts_needed .. " blast(s) open a vault door")
+say("ready (v36" .. (if REHEARSE then ", REHEARSAL ON" else "") .. "): one press walks in and plants the charges the cargo ship job's way (clip set number ok: " .. tostring(GSET_OK) .. "); " .. CFG.blasts_needed .. " blast(s) open a vault door")
