@@ -1739,7 +1739,7 @@ local function plant_tick(dt, me)
                 -- v26: the enter clip ends with the charge held high; down to the low spot it is brought
                 -- over 0.75 s (it was 0.2 s: straight down, stiff)
                 plant.g_low = spot ~= G_SPOTS[1]
-                g_do("aim_" .. spot .. "_idle_lucia", 3, if plant.g_low then 0.75 else 0.2)
+                g_do("aim_" .. spot .. "_idle_lucia", 3, if plant.g_low then 0.55 else 0.2)
                 plant.stage, plant.t = "g_aim", 0
             end
         elseif plant.stage == "g_aim" then
@@ -1766,8 +1766,8 @@ local function plant_tick(dt, me)
                 return
             end
             g_hold(me, charge, hd)
-            if plant.t >= (if plant.g_low then 1.45 else 0.9) then
-                g_do("plant_" .. spot .. "_idle_lucia", 3, if plant.g_low then 0.28 else 0.2)
+            if plant.t >= (if plant.g_low then 1.3 else 0.9) then
+                g_do("plant_" .. spot .. "_idle_lucia", 3, if plant.g_low then 0.45 else 0.3)     -- v27: top a little slower; low one arrives quickly (aim) and slows into the press
                 plant.g_fixed = false
                 plant.stage, plant.t = "g_plant", 0
             end
@@ -2014,4 +2014,4 @@ vise.on_tick(function(dt)
 end)
 
 if type(vise.on_unload) == "function" then vise.on_unload(function() g_unload() end) end
-say("ready (v26" .. (if REHEARSE then ", REHEARSAL ON" else "") .. "): one press walks in and plants the charges the cargo ship job's way (clip set number ok: " .. tostring(GSET_OK) .. "); " .. CFG.blasts_needed .. " blast(s) open a vault door")
+say("ready (v27" .. (if REHEARSE then ", REHEARSAL ON" else "") .. "): one press walks in and plants the charges the cargo ship job's way (clip set number ok: " .. tostring(GSET_OK) .. "); " .. CFG.blasts_needed .. " blast(s) open a vault door")
