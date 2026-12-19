@@ -56,6 +56,8 @@ At the top of `vault_sticky.luau`:
 
 - The charges go on in front of where your character stands. On some doors that puts one close
   to the handle or the dials.
+- Pressed right at the door (closer than about a metre), your character can twitch for a moment
+  before she takes out the first charge. Press from a few steps back for a clean start.
 - If the charge-planting move cannot load, the mod falls back to planting real sticky bombs.
 - The vault alarm still goes off.
 - Made and checked with a PlayStation-style pad. Keyboard and other pads have not been checked.
