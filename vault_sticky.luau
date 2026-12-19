@@ -1313,17 +1313,26 @@ local function plant_tick(dt, me)
                 local mx, my, mh = g_mark(sp, s1)
                 local tx, ty = -sp.ny, sp.nx
                 local side = (px - mx) * tx + (py - my) * ty
-                if math.abs(side) > 0.01 and math.abs(side) < 0.6 then
+                if math.abs(side) < 0.6 then
                     local sx, sy = sp.x + tx * side, sp.y + ty * side
                     local fits = REHEARSE
+                    local deep = 0
                     if not fits then
                         local g1 = g_gap(me, sx, sy, pz + 0.56, sp.nx, sp.ny)
                         local g2 = g_gap(me, sx, sy, pz + 0.10, sp.nx, sp.ny)
+                        if g1 and g2 then deep = (g1 + g2) / 2 end
                         fits = g1 ~= nil and g2 ~= nil and math.abs(g1) < 0.07 and math.abs(g2) < 0.07
                         say(string.format("plant: the spot moved %.2f m along the door to where she stands: door there %s (%s, %s)", side, tostring(fits),
                             if g1 then string.format("%.3f", g1) else "none", if g2 then string.format("%.3f", g2) else "none"))
                     end
                     if fits then
+                        -- v35: where the door's surface there lies behind (or before) the face that was read,
+                        -- the spot goes with it: she stands that much nearer, and the charges meet the door
+                        -- in her hands (one run: 6.5 cm short, both pushed forward onto it as she let go)
+                        if math.abs(deep) > 0.004 then
+                            sx, sy = sx - sp.nx * deep, sy - sp.ny * deep
+                            say(string.format("plant: the door's surface there is %.3f m %s the face read: the spot goes with it", math.abs(deep), if deep > 0 then "behind" else "before"))
+                        end
                         sp = { x = sx, y = sy, z = sp.z, nx = sp.nx, ny = sp.ny }
                         plant.spot = sp
                         mx, my, mh = g_mark(sp, s1)
@@ -2125,4 +2134,4 @@ vise.on_tick(function(dt)
 end)
 
 if type(vise.on_unload) == "function" then vise.on_unload(function() g_unload() end) end
-say("ready (v34" .. (if REHEARSE then ", REHEARSAL ON" else "") .. "): one press walks in and plants the charges the cargo ship job's way (clip set number ok: " .. tostring(GSET_OK) .. "); " .. CFG.blasts_needed .. " blast(s) open a vault door")
+say("ready (v35" .. (if REHEARSE then ", REHEARSAL ON" else "") .. "): one press walks in and plants the charges the cargo ship job's way (clip set number ok: " .. tostring(GSET_OK) .. "); " .. CFG.blasts_needed .. " blast(s) open a vault door")
