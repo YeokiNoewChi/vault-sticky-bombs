@@ -1,4 +1,4 @@
-# Vault Sticky Bombs
+# Vault Breach
 
 A single-player mod for GTA VI (game build 1.0.2.1) that lets you blow a bank vault door open.
 One press at the door and your character walks in, takes two shaped charges out of a duffel bag
