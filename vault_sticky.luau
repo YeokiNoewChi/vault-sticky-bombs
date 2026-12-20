@@ -12,12 +12,17 @@ local CFG = {
     blasts_needed = 2,        -- sticky bombs it takes: 2 together (set them apart), or one after the other
     blast_radius  = 5.0,      -- metres from the door centre that count as "on the door"
     search_radius = 25.0,     -- how far from the player to look for a vault door
-    scan_ms       = 500,      -- how often to look for a door
-    explosion_tag = -1,       -- -1 = any explosion counts; a number = only that explosion kind
+    scan_ms       = 500,      -- how often to look for a door when near one or active
+    idle_scan_ms  = 2000,     -- how often to look for a door when idle and away from any vault
+    explosion_tag = -1,       -- -1 = known blast kinds (BLAST_TAGS); a number = only that explosion kind
     ratio_flag    = false,    -- 3rd argument of _SET_DOOR_OPEN_RATIO
     ratio_mode    = 7,        -- 4th argument (7 is what the engine's own callers pass)
     log_probe     = true,     -- write what was found to vise.log
 }
+
+-- Explosion kinds seen in play ("blast kind" log: 1 = sticky bomb).
+local BLAST_TAGS = { 1 }
+local ACTIVE_BLAST_TAGS = if CFG.explosion_tag >= 0 then { CFG.explosion_tag } else BLAST_TAGS
 
 -- 64-bit model hashes of the two vault doors (facts published by the OpenVault
 -- project; no code of theirs is used here).
@@ -73,17 +78,19 @@ end
 -- How many separate bombs went off around a place this frame: small test spheres on a
 -- half-metre grid, hits closer than 0.9 m count as one bomb. (If the game answers for
 -- the whole blast radius this reads 1, and two bombs then need two detonations.)
-local function bombs_in_blast(cx, cy, cz)
+local function bombs_in_blast(cx, cy, cz, kind)
     local hits = {}
-    local first, last = (CFG.explosion_tag < 0 and 0 or CFG.explosion_tag), (CFG.explosion_tag < 0 and 67 or CFG.explosion_tag)
-    local kind = nil
-    for tag = first, last do
-        if call("FIRE::IS_EXPLOSION_IN_SPHERE", "i32,v3,f32->b", tag, cx, cy, cz, CFG.blast_radius) == true then kind = tag break end
+    if not kind then
+        for _, tag in ipairs(ACTIVE_BLAST_TAGS) do
+            local ok, hit = pcall(vise.native.call, "FIRE::IS_EXPLOSION_IN_SPHERE", "i32,v3,f32->b", tag, cx, cy, cz, CFG.blast_radius)
+            if ok and hit == true then kind = tag break end
+        end
     end
     if not kind then return 1 end
     for ix = -4, 4 do for iy = -4, 4 do for iz = -1, 5 do
         local x, y, z = cx + ix * 0.5, cy + iy * 0.5, cz + iz * 0.5
-        if call("FIRE::IS_EXPLOSION_IN_SPHERE", "i32,v3,f32->b", kind, x, y, z, 0.3) == true then
+        local ok, hit = pcall(vise.native.call, "FIRE::IS_EXPLOSION_IN_SPHERE", "i32,v3,f32->b", kind, x, y, z, 0.3)
+        if ok and hit == true then
             hits[#hits + 1] = { x, y, z }
         end
     end end end
@@ -109,6 +116,7 @@ local found = {}   -- list of door entity handles near the player
 
 local function scan(px, py, pz, me)
     found = {}
+    local seen = {}
     -- the door the player is looking at
     local ahead = facing(me, px, py, pz)
     local ahead_model = ahead and call("ENTITY::GET_ENTITY_MODEL", "h->u64", ahead)
@@ -121,14 +129,17 @@ local function scan(px, py, pz, me)
         if id and id ~= NO_DOOR then
             if not doors[ahead] then
                 doors[ahead] = { blasts = 0, was_blast = false, done = false }
-                say("door ahead noted, model " .. tostring(call("ENTITY::GET_ENTITY_MODEL", "h->u64", ahead)))
+                say("door ahead noted, model " .. tostring(ahead_model))
             end
             doors[ahead].seen_at = now
         end
     end
     -- doors looked at in the last two minutes stay armed
     for ent, st in pairs(doors) do
-        if st.seen_at and now - st.seen_at < 120 then found[#found + 1] = ent end
+        if st.seen_at and now - st.seen_at < 120 and not seen[ent] then
+            seen[ent] = true
+            found[#found + 1] = ent
+        end
     end
     for _, model in ipairs(VAULT_MODELS) do
         local ent = call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h",
@@ -138,7 +149,10 @@ local function scan(px, py, pz, me)
                 px, py, pz, CFG.search_radius, model, 0, false)
         end
         if ent and ent ~= NO_HANDLE then
-            found[#found + 1] = ent
+            if not seen[ent] then
+                seen[ent] = true
+                found[#found + 1] = ent
+            end
             if not doors[ent] then
                 doors[ent] = { blasts = 0, was_blast = false, done = false }
                 if CFG.log_probe then say("vault door found, model " .. model) end
@@ -157,6 +171,8 @@ local function open(ent)
     call("OBJECT::_REQUEST_SET_DOOR_FLAGS", "u64,b,i32,i32,i32->", door, false, 1, 0, 0)
     call("OBJECT::_REQUEST_SET_DOOR_FLAGS", "u64,b,i32,i32,i32->", door, true, 1, 0, 0)
     call("OBJECT::_SET_DOOR_OPEN_RATIO", "u64,f32,b,i32->", door, 1.0, CFG.ratio_flag, CFG.ratio_mode)
+    -- told to any script that listens: a vault door was blown open
+    pcall(function() vise.events.emit("vaultbreach.opened", { door = ent }) end)
     if CFG.log_probe then
         local locked = call("OBJECT::_IS_LOCKED_DOOR", "u64->b", door)
         local ratio  = call("OBJECT::_GET_DOOR_OPEN_RATIO", "u64->f32", door)
@@ -189,8 +205,6 @@ local PLANT = {
     glory     = true,     -- v10: the cargo ship job's charge plant, with its charge and bag (see G_SPOTS)
     g_fwd     = 0.11,     -- metres the charge's middle is ahead of the middle of her two hands (v16: was 0.13)
     g_up      = 0.025,    -- metres the charge sits above the middle of her hands (v16: off the left hand's fingers)
-    g_skew    = 0.30,     -- (not used since G_PIN)
-    g_skew_old = 0.30,     -- radians: the clips hold the charge turned this far left of her facing, so she stands turned the other way and the charge meets the door square (v18)
     g_pin_fwd = 0.615,    -- metres: the pinned charge's middle ahead of her at the press
     g_pin_right = 0.0,    -- and to her right
     g_again   = 0.10,     -- v25: how far into the enter clip the reach for the next charge starts (0..1)
@@ -284,7 +298,7 @@ do
     if ok and type(mod) == "table" then Prompt = mod else say("prompt helper not loaded: " .. tostring(mod)) end
 end
 local plant = { ent = nil, id = nil, stage = "idle", t = 0, planted = 0, first = nil }
-local plant_ammo, plant_near, plant_face, plant_on_door = nil, nil, nil, 0
+local plant_ammo, plant_ammo_logged, plant_near, plant_face, plant_on_door = nil, false, nil, nil, 0
 local plant_spot, plant_pos = nil, nil   -- the point on the door's face ahead and which way the face looks; the player's place
 local settle = nil                      -- a bomb just planted from the prompt, to be looked at once it has settled
 local bombs = {}            -- every sticky bomb seen leaving the player's hand: handle -> true
@@ -837,12 +851,44 @@ local function g_det_step(dt)
     if G.bag_on then say("bag: kept on after the blast") else g_drop_bag() end
 end
 local function g_unload()
+    if G.pin and g_exists(G.pin.h) then
+        pcall(vise.native.call, "ENTITY::DETACH_ENTITY", "h,b,b->", G.pin.h, false, false)
+    end
+    G.pin = nil
     for _, h in ipairs(G.charges) do g_delete(h) end
     for _, c in ipairs(G.planted) do g_delete(c.h) end
     if not G.bag_on then g_delete(G.bag) end
     g_delete(G.carrier)
     g_delete(G.pcar)
     if G.det_prompt and Prompt then pcall(Prompt.remove, G.det_prompt) end
+    pcall(g_tip_clear)
+    -- stop any looping aim/plant idle clip, hold-last-frame enter clip, or walk task if unloaded mid-plant
+    if plant.stage ~= "idle" then
+        local me = plant.me
+        if not me or me == NO_HANDLE then
+            local okm, ped = pcall(vise.native.call, "PLAYER::PLAYER_PED_ID", "->h")
+            if okm and type(ped) == "string" and ped ~= NO_HANDLE then me = ped end
+        end
+        if me and me ~= NO_HANDLE then
+            if plant.g_playing and plant.g_clip then
+                pcall(vise.native.call, "TASK::STOP_ANIM_TASK", "h,u32,u32,f32->", me, GSET, jo(plant.g_clip), 4.0)
+            end
+            pcall(vise.native.call, "TASK::CLEAR_PED_TASKS", "h,b->", me, false)
+            if plant.held then
+                pcall(vise.native.call, "WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", me, plant.held, true, 0, false, false, 4)
+            end
+        end
+    end
+    if G.slowlook and G.slowlook.on then
+        pcall(vise.native.call, "MISC::SET_TIME_SCALE", "f32->", 1.0)
+    end
+    -- nothing ticks after this: the HUD's fifteen-second safety would never run
+    if hud_off_for then pcall(hud, true) end
+    pcall(plant_drop_prompt)
+end
+
+local function is_active()
+    return #found > 0 or #G.planted > 0 or plant.stage ~= "idle" or G.det ~= nil or REHEARSE
 end
 
 -- every scan: which door is here, how close its face is, and how many real bombs are on or near it
@@ -891,11 +937,12 @@ end
 
 local function plant_tick(dt, me)
     if not PLANT.enabled or not Prompt then return end
+    local active = is_active()
     -- v34: the stage clock runs on the game's own time. Under about 30 frames a second the game
     -- slows down instead of taking bigger steps, so the clips fell behind a real-time clock and a
     -- charge was let go before the press had come to rest (7 degrees and 5 cm off).
     local pdt = dt
-    do
+    if active then
         local okg, gt = pcall(vise.native.call, "MISC::GET_GAME_TIMER", "->i32")
         if okg and type(gt) == "number" then
             local last = G.gt_last
@@ -908,6 +955,12 @@ local function plant_tick(dt, me)
         if plant.stage ~= "idle" then
             G.clk_real, G.clk_game = (G.clk_real or 0) + dt, (G.clk_game or 0) + pdt
         elseif G.clk_real then
+            if G.clk_real > 1 then say(string.format("clock: the plant took %.1f s of the game's time in %.1f s of real time", G.clk_game, G.clk_real)) end
+            G.clk_real, G.clk_game = nil, nil
+        end
+    else
+        G.gt_last = nil
+        if G.clk_real then
             if G.clk_real > 1 then say(string.format("clock: the plant took %.1f s of the game's time in %.1f s of real time", G.clk_game, G.clk_real)) end
             G.clk_real, G.clk_game = nil, nil
         end
@@ -956,10 +1009,8 @@ local function plant_tick(dt, me)
             if not w then
                 say("plant: the count carried would not go down (still " .. tostring(plant_ammo) .. ")")
                 G.take = nil
-            elseif w[2] then
-                pcall(vise.native.call, "WEAPON::SET_PED_AMMO_BY_TYPE", w[1], me, STICKY_AMMO, k.want, jo(w[2]))
             else
-                pcall(vise.native.call, "WEAPON::SET_PED_AMMO_BY_TYPE", w[1], me, STICKY_AMMO, k.want)
+                pcall(vise.native.call, "WEAPON::SET_PED_AMMO_BY_TYPE", w[1], me, STICKY_AMMO, k.want, jo(w[2]))
             end
         end
     end
@@ -1127,14 +1178,21 @@ local function plant_tick(dt, me)
     end
 
     -- Every bomb that leaves the hand is noted, however it left (prompt, hand-plant, throw).
-    local ammo = call("WEAPON::GET_PED_AMMO_BY_TYPE", "h,u32->i32", me, STICKY_AMMO)
-    if type(ammo) == "number" then
-        if plant_ammo == nil then say("plant: sticky bombs carried = " .. ammo) end
-        if plant_ammo and ammo < plant_ammo and not G.take then   -- (a charge's cost is not a bomb leaving the hand)
-            bomb_wait = 2.0
-            plant.left_hand = true
+    if active or G.take ~= nil or bomb_wait > 0 then
+        local ammo = call("WEAPON::GET_PED_AMMO_BY_TYPE", "h,u32->i32", me, STICKY_AMMO)
+        if type(ammo) == "number" then
+            if not plant_ammo_logged then
+                plant_ammo_logged = true
+                say("plant: sticky bombs carried = " .. ammo)
+            end
+            if plant_ammo and ammo < plant_ammo and not G.take then   -- (a charge's cost is not a bomb leaving the hand)
+                bomb_wait = 2.0
+                plant.left_hand = true
+            end
+            plant_ammo = ammo
         end
-        plant_ammo = ammo
+    else
+        plant_ammo = nil
     end
     if bomb_wait > 0 then
         bomb_wait -= dt
@@ -1592,7 +1650,6 @@ local function plant_tick(dt, me)
                 local fw = table.pack(pcall(vise.native.call, "ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", charge))
                 say(string.format("plant: let go: hand's prop bone turn %s %s %s (read %s); charge forward while held %s %s %s",
                     tostring(br[2]), tostring(br[3]), tostring(br[4]), tostring(br[1]), tostring(fw[2]), tostring(fw[3]), tostring(fw[4])))
-                G.bone_rot = if br[1] and type(br[2]) == "number" and type(br[4]) == "number" then { br[2], br[3], br[4] } else nil
                 call("ENTITY::DETACH_ENTITY", "h,b,b->", charge, false, false)
                 local x1, y1, z1 = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", charge, false)
                 local h1 = call("ENTITY::GET_ENTITY_HEADING", "h->f32", charge)
@@ -1606,12 +1663,11 @@ local function plant_tick(dt, me)
                     say(string.format("plant: let go: charge %.3f m ahead, %.3f m right of her; turn off the door's square %s",
                         dx * f1 + dy * f2, dx * f2 - dy * f1, if plant.sq and type(h1) == "number" then string.format("%.3f", ((h1 - plant.sq + math.pi) % (2 * math.pi)) - math.pi) else "?"))
                     local ra = table.pack(pcall(vise.native.call, "ENTITY::GET_ENTITY_ROTATION", "h,i32->v3", charge, 2))
-                    if false then
-                        local okr, er = pcall(vise.native.call, "ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", charge, G.bone_rot[1], G.bone_rot[2], G.bone_rot[3], 2, true)
-                        say("plant: let go: charge given the hand's angle (" .. tostring(okr) .. " " .. tostring(er) .. ")")
-                    elseif plant.sq and type(h1) == "number" then
+                    if plant.sq and type(h1) == "number" then
                         G.settle = { h = charge, h0 = h1, h1 = plant.sq, t0 = now }
-                    elseif plant.sq then call("ENTITY::SET_ENTITY_HEADING", "h,f32->", charge, plant.sq) end
+                    elseif plant.sq then
+                        call("ENTITY::SET_ENTITY_HEADING", "h,f32->", charge, plant.sq)
+                    end
                     local rb = table.pack(pcall(vise.native.call, "ENTITY::GET_ENTITY_ROTATION", "h,i32->v3", charge, 2))
                     say(string.format("plant: let go: tilt held %s %s %s, after squaring %s %s %s", tostring(ra[2]), tostring(ra[3]), tostring(ra[4]), tostring(rb[2]), tostring(rb[3]), tostring(rb[4])))
                 end
@@ -1708,11 +1764,6 @@ local function plant_tick(dt, me)
         local feeding = (plant.press_left or 0) > 0
         if feeding then plant.press_left -= 1 feed(INPUT_DUCK) end
         g_block(not feeding)
-        if REHEARSE and plant.stage == "g_aim" and plant.made == 0 and plant.t > 0.3 and not G.r_int and false then
-            G.r_int = true
-            walk_to(me, px - fx * 1.5, py - fy * 1.5, pz, hd)
-            say("REHEARSAL: the clip is stopped on purpose (a walk away asked)")
-        end
         if plant.g_playing and plant.g_clip and plant.stage ~= "g_exit" and now - (plant.g_clip_t or now) > 0.4 then
             local okp, playing = pcall(vise.native.call, "ENTITY::IS_ENTITY_PLAYING_ANIM", "h,u32,u32,i32->b", me, GSET, jo(plant.g_clip), 1)
             local o = plant.g_origin
@@ -2111,7 +2162,8 @@ vise.on_tick(function(dt)
 
     since_scan += dt * 1000
     now += dt
-    if since_scan >= CFG.scan_ms then
+    local scan_every = if is_active() then CFG.scan_ms else CFG.idle_scan_ms
+    if since_scan >= scan_every then
         since_scan = 0
         local me = call("PLAYER::PLAYER_PED_ID", "->h")
         if not me or me == NO_HANDLE then return end
@@ -2135,17 +2187,19 @@ vise.on_tick(function(dt)
     for _, ent in ipairs(found) do
         local st = doors[ent]
         if st and not st.done then
-            local dx, dy, dz = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ent, false)
-            if dx then
-                local blast = false
-                for tag = (CFG.explosion_tag < 0 and 0 or CFG.explosion_tag), (CFG.explosion_tag < 0 and 67 or CFG.explosion_tag) do
-                    if call("FIRE::IS_EXPLOSION_IN_SPHERE", "i32,v3,f32->b", tag, dx, dy, dz, CFG.blast_radius) == true then
-                        blast = true
+            local okc, dx, dy, dz = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ent, false)
+            if okc and type(dx) == "number" then
+                local hit_tag = nil
+                for _, tag in ipairs(ACTIVE_BLAST_TAGS) do
+                    local oke, hit = pcall(vise.native.call, "FIRE::IS_EXPLOSION_IN_SPHERE", "i32,v3,f32->b", tag, dx, dy, dz, CFG.blast_radius)
+                    if oke and hit == true then
+                        hit_tag = tag
                         break
                     end
                 end
+                local blast = hit_tag ~= nil
                 if blast and not st.was_blast and now >= G.mute then   -- count each blast once (not the charges': they told the door themselves)
-                    st.blasts += bombs_in_blast(dx, dy, dz)
+                    st.blasts += bombs_in_blast(dx, dy, dz, hit_tag)
                     say("bombs so far " .. st.blasts .. " of " .. CFG.blasts_needed)
                     if st.blasts >= CFG.blasts_needed then
                         st.done = open(ent)
@@ -2159,4 +2213,4 @@ vise.on_tick(function(dt)
 end)
 
 if type(vise.on_unload) == "function" then vise.on_unload(function() g_unload() end) end
-say("ready (v36" .. (if REHEARSE then ", REHEARSAL ON" else "") .. "): one press walks in and plants the charges the cargo ship job's way (clip set number ok: " .. tostring(GSET_OK) .. "); " .. CFG.blasts_needed .. " blast(s) open a vault door")
+say("ready (v37" .. (if REHEARSE then ", REHEARSAL ON" else "") .. "): one press walks in and plants the charges the cargo ship job's way (clip set number ok: " .. tostring(GSET_OK) .. "); " .. CFG.blasts_needed .. " blast(s) open a vault door")
