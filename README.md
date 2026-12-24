@@ -25,12 +25,18 @@ and plants them on the door by hand. Step back, detonate, and the door swings op
 Sticky bombs you plant by hand or throw at the door still count: any two blasts within 5 m of
 the door open it.
 
+> **No VISE? There is a separate version for [ViceHook](https://github.com/0x000NULL/vicehook).** Get it from
+> [its own release](https://github.com/YeokiNoewChi/vault-sticky-bombs/releases/tag/v2.5.0-vicehook), not from
+> the latest one. Its files and steps are in [`vicehook/`](vicehook). Everything below is for VISE.
+
 ## Requirements
 
 - Game build **1.0.2.1**, single-player.
-- [VISE](https://github.com/letilav0/VISE) script extender, version 0.6.2, with its
+- [VISE](https://github.com/letilav0/VISE) script extender, with its
   `scripts/lib/prompt_helpers.luau` and `scripts/lib/game_ui.luau` libraries in place (they ship
-  with VISE).
+  with VISE). **Latest version it works with: 0.9.8** (checked in the game on 2026-12-23 with a pretend
+  door: the walk, both charges, the bag and the blast; a real vault was opened on 0.6.2). It was made
+  with 0.6.2, which still works.
 
 ## Install
 
